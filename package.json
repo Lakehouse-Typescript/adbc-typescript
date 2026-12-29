@@ -1,0 +1,82 @@
+{
+  "name": "adbc-typescript",
+  "version": "0.1.0",
+  "description": "Query databases and stream Arrow record batches through one TypeScript driver interface.",
+  "license": "Apache-2.0",
+  "keywords": [
+    "adbc",
+    "apache-arrow",
+    "arrow-typescript",
+    "flight-sql",
+    "sqlite",
+    "typescript"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22.18"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./sqlite": {
+      "types": "./dist/sqlite/index.d.ts",
+      "default": "./dist/sqlite/index.js"
+    },
+    "./flightsql": {
+      "types": "./dist/flightsql.d.ts",
+      "default": "./dist/flightsql.js"
+    },
+    "./native": {
+      "types": "./dist/native.d.ts",
+      "default": "./dist/native.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "FEATURES.md",
+    "LICENSE",
+    "examples"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test \"test/*.test.mjs\"",
+    "test:native": "npm run build && node --test test/native.mjs",
+    "test:package": "node scripts/test-package.mjs",
+    "prepack": "npm run build",
+    "demo": "npm run build && node examples/demo.mjs",
+    "benchmark": "npm run build && node scripts/benchmark.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@apache-arrow/adbc-driver-manager": ">=0.24.0",
+    "apache-arrow": ">=18",
+    "arrow-flight": ">=0.5.1",
+    "arrow-typescript": ">=0.2.0"
+  },
+  "peerDependenciesMeta": {
+    "arrow-flight": {
+      "optional": true
+    },
+    "apache-arrow": {
+      "optional": true
+    },
+    "@apache-arrow/adbc-driver-manager": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@apache-arrow/adbc-driver-manager": ">=0.24.0",
+    "@types/node": ">=22.18",
+    "apache-arrow": ">=18",
+    "arrow-flight": ">=0.5.1",
+    "arrow-typescript": ">=0.2.0",
+    "typescript": ">=5.8"
+  }
+}
