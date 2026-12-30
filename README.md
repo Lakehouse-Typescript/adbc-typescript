@@ -72,6 +72,24 @@ for await (const batch of reader) {
 }
 ```
 
+## Share a query over Flight SQL
+
+`db.report(sql)` opens an independent session for each schema request and reader. With current builds of [arrow-flight](https://github.com/Lakehouse-Typescript/arrow-flight) and `adbc-typescript`, serve the same query to concurrent TypeScript and Python clients. Use a file-backed SQLite database so the sessions see the same tables.
+
+```ts
+import { openDatabase } from 'adbc-typescript'
+import { sqlite } from 'adbc-typescript/sqlite'
+import { FlightServer, flightSqlQueryService } from 'arrow-flight'
+
+const db = await openDatabase(sqlite({ filename: 'orders.db', readOnly: true }))
+const sql = 'SELECT id FROM orders ORDER BY id'
+const server = new FlightServer(flightSqlQueryService(new Map([[sql, db.report(sql)]])))
+const port = await server.start('127.0.0.1:0')
+console.log('Listening on port', port)
+```
+
+Call `await server.close()` and then `await db.close()` at shutdown. See [declaring expression types](FEATURES.md#repeatable-reports) and [streaming directly into an ADBC table](https://github.com/Lakehouse-Typescript/arrow-flight/blob/main/docs/flight-sql.md#stream-an-adbc-report).
+
 ## Check the copy by key
 
 Keep the source and destination queries in the same order. The [Lakediff database example](https://github.com/Lakehouse-Typescript/lakediff-typescript#compare-a-database-stream) reads one row per batch and reports which keyed values changed. Use it to check individual orders alongside the transfer totals.

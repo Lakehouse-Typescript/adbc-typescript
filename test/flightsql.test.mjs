@@ -4,6 +4,9 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tableFromArrays, tableToIPC } from 'arrow-typescript'
 import {
+  CancelFlightInfoRequest,
+  CancelFlightInfoResult,
+  CancelStatus,
   FlightServer,
   FlightSqlService,
   FlightSqlProtocol as protocol,
@@ -392,3 +395,51 @@ test(
     ])
   },
 )
+
+test('unread Flight results release owned tickets and leave borrowed partitions readable', async (t) => {
+  const table = tableFromArrays({ id: [9007199254740993n] })
+  const schema = flightSchemaToIpc(table.schema)
+  const cancelled = []
+  let issued = 0
+  let reads = 0
+  const server = new FlightServer(
+    new FlightSqlService({
+      getFlightInfo(_context, command) {
+        return FlightInfo.create({
+          schema: command.request.query === 'invalid' ? Uint8Array.of(1) : schema,
+          endpoint: [FlightEndpoint.create({ ticket: ticket(String(++issued)) })],
+        })
+      },
+      doGet() {
+        reads++
+        return encodeFlightBatches(table.batches)
+      },
+    }, {
+      doAction(_context, action) {
+        assert.equal(action.type, 'CancelFlightInfo')
+        const { info } = CancelFlightInfoRequest.decode(action.body)
+        cancelled.push(Buffer.from(info.endpoint[0].ticket.ticket).toString())
+        return [Result.create({ body: CancelFlightInfoResult.encode({ status: CancelStatus.CANCEL_STATUS_CANCELLED }) })]
+      },
+    }),
+  )
+  const port = await server.start('127.0.0.1:0')
+  const db = await openDatabase(flightSql('127.0.0.1:' + port))
+  t.after(async () => { await db.close(); await server.close() })
+  const c = await db.connect()
+  const first = await c.queryStream('unread')
+  await Promise.all([first.close(), first.close()])
+  const controller = new AbortController()
+  const second = await c.queryStream('aborted', { signal: controller.signal })
+  controller.abort()
+  await second.close()
+  await assert.rejects(c.queryStream('invalid'), { code: StatusCode.InvalidData })
+  assert.deepEqual(cancelled, ['1', '2', '3'])
+  const stmt = c.statement('partition')
+  const { partitions } = await stmt.partitions()
+  await (await c.readPartition(partitions[0])).close()
+  assert.equal(reads, 0)
+  assert.deepEqual((await (await c.readPartition(partitions[0])).readAll()).toArray(), table.toArray())
+  assert.equal(reads, 1)
+  assert.deepEqual(cancelled, ['1', '2', '3'])
+})

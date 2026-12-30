@@ -107,7 +107,7 @@ function resultColumns(stmt: StatementSync, previous?: SqlColumns) {
 
 async function queryResult(
   prepare: (refresh?: boolean) => StatementSync,
-  { parameters, signal }: Execution,
+  { parameters, signal, resultSchema }: Execution,
   size: number,
   lookahead: number,
 ) {
@@ -166,12 +166,12 @@ async function queryResult(
           unknown.delete(i)
         }
       }
-      if (!unknown.size || sampled >= lookahead) {
+      if (resultSchema || !unknown.size || sampled >= lookahead) {
         break
       }
       next = await iterator.next()
     }
-    const schema = layout(columns, buffered.length > 1 ? buffered.flat() : buffered[0])
+    const schema = layout(columns, buffered.length > 1 ? buffered.flat() : buffered[0], resultSchema)
     async function* read() {
       for (const rows of buffered) {
         yield batchOf(rows, schema)

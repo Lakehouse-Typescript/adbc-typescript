@@ -30,6 +30,8 @@ export interface CallOptions {
 }
 
 export interface Execution {
+  /** The report's declared output, available for drivers resolving untyped expressions. */
+  readonly resultSchema?: Schema
   readonly signal: AbortSignal
   readonly parameters?: BatchSource
 }

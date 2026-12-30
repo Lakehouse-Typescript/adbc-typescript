@@ -62,6 +62,7 @@ export type SqlRow = readonly SQLOutputValue[]
 export function layout(
   columns: Pick<StatementColumnMetadata, 'name' | 'type'>[],
   sample: readonly SqlRow[] = [],
+  resultSchema?: Schema,
 ): Schema {
   return schema(
     columns.map(({ name, type }, index) => {
@@ -81,7 +82,8 @@ export function layout(
                 : 'binary'
         if (inferred === 'null' || (inferred === 'int64' && kind === 'float64')) inferred = kind
       }
-      return field(name, inferred)
+      // Empty results and leading nulls give SQLite no runtime type to report.
+      return field(name, inferred === 'null' ? resultSchema?.fields[index]?.type ?? inferred : inferred)
     }),
   )
 }

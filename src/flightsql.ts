@@ -93,6 +93,12 @@ function statement(
       ? client.getQuerySchema(query, transaction, { signal })
       : client.getSubstraitSchema(query.plan, query.version, transaction, { signal })
   }
+  async function cancel(info: FlightInfo) {
+    // Optional on older servers. The original request may already be aborted.
+    if (info.endpoint.length) {
+      await client.cancelFlightInfo(info, { signal: AbortSignal.timeout(1000) }).catch(() => {})
+    }
+  }
   async function execute(request: Execution) {
     await bind(request)
     const { signal } = request
@@ -101,10 +107,16 @@ function statement(
       : typeof query === 'string'
         ? client.execute(query, await begin(signal), { signal })
         : client.executeSubstrait(query.plan, query.version, await begin(signal), { signal }))
-    if (!info.endpoint.every(readable))
-      throw new AdbcError(StatusCode.InvalidData, 'Flight endpoint needs a ticket or HTTP location')
-    const schema = info.schema.length ? await decodeSchema(info.schema) : await describe(signal)
-    return { info, schema }
+    try {
+      if (!info.endpoint.every(readable)) {
+        throw new AdbcError(StatusCode.InvalidData, 'Flight endpoint needs a ticket or HTTP location')
+      }
+      const schema = info.schema.length ? await decodeSchema(info.schema) : await describe(signal)
+      return { info, schema }
+    } catch (error) {
+      await cancel(info)
+      throw error
+    }
   }
   return {
     async prepare(signal) {
@@ -121,7 +133,20 @@ function statement(
     },
     async query(request) {
       const { info, schema } = await execute(request)
-      return { schema, batches: client.queryBatches(info, { signal: request.signal }) }
+      const options = { signal: request.signal, expectedSchema: schema }
+      let started = false
+      let finished = false
+      async function* batches() {
+        started = true
+        yield* client.queryBatches(info, options)
+        finished = true
+      }
+      return {
+        schema,
+        batches: batches(),
+        // Returning an unstarted generator skips its body, including any finally block.
+        close: () => (!finished && (!started || info.endpoint.length > 1) ? cancel(info) : undefined),
+      }
     },
     async partitions(request) {
       const { info, schema } = await execute(request)
@@ -173,7 +198,8 @@ function session(flight: FlightClient): DriverConnection {
       if (!info.schema.length || info.endpoint.length !== 1 || !readable(info.endpoint[0]!))
         invalid('Expected one readable Flight endpoint and schema')
       const schema = await decodeSchema(info.schema, StatusCode.InvalidArgument)
-      return { schema, batches: client.queryBatches(info, { signal }) }
+      const options = { signal, expectedSchema: schema }
+      return { schema, batches: client.queryBatches(info, options) }
     },
     async ingest(request, data) {
       const { mode, signal, tableName, catalog, dbSchema, temporary } = request

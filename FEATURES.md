@@ -42,6 +42,24 @@ SQLite and Flight SQL accept input a batch at a time. The native adapter collect
 - Sessions start in autocommit mode. Call `setAutoCommit(false)` before a unit of work, then `commit()` or `rollback()`. Manual mode continues until `setAutoCommit(true)`, which commits outstanding work. The [demo](examples/demo.mjs) checks its destination inside the transaction.
 - `AdbcError.code` carries a numeric `StatusCode`. Inspect `cause`, `vendorCode` and `sqlState` for driver details when available. A supplied `AbortSignal` maps cancellation and deadlines to `Cancelled` and `Timeout`. SQLite checks cancellation between synchronous work units. Flight forwards the signal to RPCs.
 
+## Repeatable reports
+
+`db.report(query)` accepts SQL or a versioned Substrait plan. `report.schema()` requests statement metadata. `report.queryStream()` opens an independent connection and keeps it until the reader finishes, closes or is cancelled. Use `connection.statement(query)` for session-local data or an active transaction. One such statement serves one reader at a time.
+
+For computed columns or drivers that need an explicit result schema, supply it once. Discovery returns that schema immediately. Retrieval checks the result against it and reports `StatusCode.InvalidData` on a mismatch.
+
+```ts
+import { field, schema } from 'arrow-typescript'
+
+const report = db.report('SELECT count(*) AS n FROM orders', {
+  schema: schema([field('n', 'int64')]),
+})
+const reader = await report.queryStream()
+console.log((await reader.readAll()).toArray())
+```
+
+SQLite describes declared columns by their SQL types, even in an empty result. Expressions such as `count(*)` appear as Arrow `null` during metadata discovery. An ordinary query infers expression types from values, so empty and all-null samples keep the `null` type. A declared report supplies the missing types for empty results and leading nulls, including when the first non-null value arrives in a later batch.
+
 ## Embedded SQLite
 
 Use Node.js 24.16 or newer for embedded SQLite. A one-time in-memory probe checks text containing zero bytes, empty blobs and numbered parameter binding before opening your database. Each `sqlite()` connection starts with a private in-memory database. Set `filename` for persistence and `readOnly: true` for read access. SQLite accepts one SQL statement per call. Use `?` or numbered `?NNN` parameters and give result columns distinct names. Use connection methods for transaction control.
@@ -55,6 +73,8 @@ SQL integers map to signed 64-bit bigint. Tables created by ingestion can also p
 ## Flight SQL
 
 `flightSql(address, options)` accepts [arrow-flight](https://github.com/Lakehouse-Typescript/arrow-flight) client options. Supply SQL or a Substrait query shaped as `{ plan: Uint8Array, version: string }`. Prepare Substrait updates before calling `execute`. Prepared handles follow the active transaction, including replacements returned by parameter binding.
+
+Closing an unread query asks the Flight service to release its pending ticket. Partition readers borrow their tickets, so closing an unread reader keeps the token available.
 
 A partition token encodes one [Flight endpoint](https://arrow.apache.org/docs/format/Flight.html#location-uris) with its Arrow schema. Keep the session and transaction available for server-scoped tickets. Use partition data from a trusted service, since it can direct the client to a remote gRPC or HTTP location.
 

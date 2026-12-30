@@ -1,6 +1,7 @@
-import type { Schema, Table } from 'arrow-typescript'
+import { schemaEquals, type Schema, type Table } from 'arrow-typescript'
 import { BatchReader, source } from './batches.js'
-import { asError, checkAbort, invalid, state, unsupported } from './errors.js'
+import { AdbcError, StatusCode, asError, checkAbort, invalid, state, unsupported } from './errors.js'
+import { createReport, validateQuery, type QueryReport, type ReportOptions } from './report.js'
 import {
   IngestMode,
   type AdbcDriver,
@@ -23,6 +24,7 @@ import {
 export * from './driver.js'
 export { AdbcError, StatusCode } from './errors.js'
 export { BatchReader } from './batches.js'
+export type { QueryReport, ReportOptions } from './report.js'
 
 export interface QueryOptions extends CallOptions {
   parameters?: BindInput
@@ -54,6 +56,12 @@ export class Database implements AsyncDisposable {
   constructor(private readonly backend: DriverDatabase) {}
   get closed() {
     return !!this.#closing
+  }
+
+  /** Describe and stream a reusable query on separate, automatically closed sessions. */
+  report(query: Query, options: ReportOptions = {}): QueryReport {
+    if (this.closed) { state('Database is closed') }
+    return createReport(this, query, options)
   }
 
   async connect(): Promise<Connection> {
@@ -150,8 +158,7 @@ export class Connection implements AsyncDisposable {
 
   statement(query: Query): Statement {
     this.#guard()
-    if (typeof query === 'string' ? !query.trim() : !(query?.plan instanceof Uint8Array) || !query.version)
-      invalid('Supply SQL or a versioned Substrait plan')
+    validateQuery(query)
     try {
       const stmt = new Statement(this, this.backend.statement(query), () => this.#statements.delete(stmt))
       this.#statements.add(stmt)
@@ -175,7 +182,7 @@ export class Connection implements AsyncDisposable {
   async queryStream(query: Query, options: QueryOptions = {}): Promise<BatchReader> {
     const stmt = this.statement(query)
     try {
-      return await stmt.stream(options, true)
+      return await stmt.stream(options, 'statement')
     } catch (cause) {
       await stmt.close().catch(() => {})
       throw cause
@@ -284,7 +291,7 @@ export class Connection implements AsyncDisposable {
   close(): Promise<void> {
     return (this.#closing ??= Promise.resolve()
       .then(async () => {
-        this.#lifetime.abort()
+        if (this.#pending) { this.#lifetime.abort() }
         await this.#pending
         await releaseAll(this.#statements, () => this.backend.close?.())
       })
@@ -298,9 +305,14 @@ export class Connection implements AsyncDisposable {
   }
 }
 
-async function makeReader(result: DriverResult, signal: AbortSignal, release: () => Awaitable<void>) {
+async function makeReader(
+  result: DriverResult, signal: AbortSignal, release: () => Awaitable<void>, expected?: Schema,
+) {
   try {
     checkAbort(signal)
+    if (expected && !schemaEquals(result.schema, expected)) {
+      throw new AdbcError(StatusCode.InvalidData, 'Report result differs from the declared schema')
+    }
     return new BatchReader(result, signal, release)
   } catch (error) {
     await result.close?.()
@@ -391,17 +403,25 @@ export class Statement implements AsyncDisposable {
     )
   }
   /** @internal */
-  stream(options: QueryOptions, transient: boolean): Promise<BatchReader> {
+  stream(
+    options: QueryOptions, scope: 'manual' | 'statement' | 'connection', resultSchema?: Schema,
+  ): Promise<BatchReader> {
     return this.#run(options, async (execution, release) => {
-      const result = await this.backend.query(execution)
-      return makeReader(result, execution.signal, async () => {
-        release()
-        if (transient) await this.close()
-      })
+      const result = await this.backend.query(resultSchema ? { ...execution, resultSchema } : execution)
+      return makeReader(
+        result,
+        execution.signal,
+        async () => {
+          release()
+          if (scope === 'connection') { await this.connection.close() }
+          else if (scope === 'statement') { await this.close() }
+        },
+        resultSchema,
+      )
     })
   }
   queryStream(options: QueryOptions = {}) {
-    return this.stream(options, false)
+    return this.stream(options, 'manual')
   }
   async query(options: QueryOptions = {}) {
     return (await this.queryStream(options)).readAll()
