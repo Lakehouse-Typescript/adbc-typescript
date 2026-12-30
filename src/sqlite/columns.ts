@@ -58,18 +58,18 @@ function declared(name: string | null): DataType | undefined {
   if (/REAL|FLOA|DOUB/.test(value)) return 'float64'
 }
 
-export type SqlRow = Record<string, SQLOutputValue>
+export type SqlRow = readonly SQLOutputValue[]
 export function layout(
   columns: Pick<StatementColumnMetadata, 'name' | 'type'>[],
   sample: readonly SqlRow[] = [],
 ): Schema {
   return schema(
-    columns.map(({ name, type }) => {
+    columns.map(({ name, type }, index) => {
       const known = declared(type)
       if (known) return field(name, known)
       let inferred: DataType = 'null'
       for (const row of sample) {
-        const value = row[name]
+        const value = row[index]
         if (value == null) continue
         const kind =
           typeof value === 'string'

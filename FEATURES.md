@@ -30,6 +30,8 @@ The selected server or native driver determines which operations it implements. 
 
 `transfer(from, query, to, name, options)` sends `parameters` to the source and the ingest options to the destination. Both operations share the optional abort signal. The result reports `rowsRead` and `rowsAffected` as bigint and `batchCount` as a number. A row count of `-1n` means unknown. The source reader closes on success, destination failure or cancellation.
 
+SQLite reports the rows directly changed by each insert. For example, if you replay 100 rows into a table with a unique key and `ON CONFLICT IGNORE` and 23 keys already exist, the transfer returns `rowsRead: 100n` and `rowsAffected: 77n`. A second replay returns `rowsAffected: 0n`.
+
 SQLite and Flight SQL accept input a batch at a time. The native adapter collects parameter and ingestion batches into an Apache Arrow JS table before the write. It converts query results one batch at a time through Arrow IPC. Use a bounded query or divide the transfer into increments when sizing native writes.
 
 ## Session lifetime
@@ -45,6 +47,8 @@ SQLite and Flight SQL accept input a batch at a time. The native adapter collect
 Use Node.js 24.16 or newer for embedded SQLite. A one-time in-memory probe checks text containing zero bytes, empty blobs and numbered parameter binding before opening your database. Each `sqlite()` connection starts with a private in-memory database. Set `filename` for persistence and `readOnly: true` for read access. SQLite accepts one SQL statement per call. Use `?` or numbered `?NNN` parameters and give result columns distinct names. Use connection methods for transaction control.
 
 `batchSize` defaults to 1,024 rows. For expressions with dynamic types, the reader samples whole batches until it resolves the types or reaches `inferenceRows` (default 1,024). The resulting Arrow schema stays fixed. Use SQL casts or increase the lookahead for columns with long runs of initial nulls. SQLite reports unknown parameter types as Arrow null fields.
+
+Prepared reads pick up reordered and added columns after a table replacement. A single result stream keeps one layout across parameter sets. If a concurrent replacement changes that layout, the reader reports `StatusCode.InvalidData` and a SQLite transfer rolls back its write.
 
 SQL integers map to signed 64-bit bigint. Tables created by ingestion can also preserve narrower integers, booleans, floats, text, binary, fixed-precision decimals and timestamps with UTC or unspecified timezone. Decimal storage uses the unscaled integer as text. Timestamp storage uses integer ticks. Use signed 64-bit values or strings for identifiers. Embedded metadata describes attached catalogs, tables, views, columns and primary keys.
 

@@ -2,7 +2,7 @@
 
 Move data between databases as [Arrow](https://github.com/Lakehouse-Typescript/arrow-typescript) record batches. Query SQLite, a Flight SQL service or a native [ADBC](https://arrow.apache.org/adbc/) driver through the same TypeScript API. Keep 64-bit identifiers exact and check the destination before you commit.
 
-Node.js 22.18+ for core · Node.js 24.16+ for embedded SQLite · ESM · [Driver support](FEATURES.md) · [Transfer example](examples/demo.mjs) · [Apache 2.0](LICENSE)
+Node.js 22.18+ for core · Node.js 24.16+ for embedded SQLite · ESM · [Quick start](#run-a-transfer) · [Next step](#check-the-copy-by-key) · [Driver support](https://github.com/Lakehouse-Typescript/adbc-typescript/blob/main/FEATURES.md) · [Transfer example](examples/demo.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Run a transfer
 
@@ -71,5 +71,9 @@ for await (const batch of reader) {
   console.log(batch.numRows, batch.getChild('id')?.get(0))
 }
 ```
+
+## Check the copy by key
+
+Keep the source and destination queries in the same order. The [Lakediff database example](https://github.com/Lakehouse-Typescript/lakediff-typescript#compare-a-database-stream) reads one row per batch and reports which keyed values changed. Use it to check individual orders alongside the transfer totals.
 
 [Parameters, transactions and errors](FEATURES.md#session-lifetime) · [Driver capabilities](FEATURES.md#driver-capabilities) · [Run the checks](FEATURES.md#verification)

@@ -244,3 +244,125 @@ test('metadata filters reject truncation and distinguish empty from omitted code
   assert.equal(empty.numRows, 0)
   assert.deepEqual(empty.schema, info.schema)
 })
+
+test('resuming an interrupted copy counts only rows accepted by SQLite', async (t) => {
+  const { transfer } = await import('adbc-typescript')
+  const input = await setup(t, { batchSize: 2 })
+  const moves = tableFromArrays({
+    id: [-(1n << 63n), 9007199254740992n, 9007199254740993n, (1n << 63n) - 1n],
+    note: [null, '', '東京', 'Mühle'],
+  })
+  const dir = await mkdtemp(join(tmpdir(), 'db-resume-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const db = await openDatabase(sqlite({ filename: join(dir, 'moves.sqlite') }))
+  t.after(() => db.close())
+  const first = await db.connect()
+  await first.execute('CREATE TABLE moves(id INTEGER PRIMARY KEY ON CONFLICT IGNORE, note TEXT)')
+  await input.ingest('moves', moves)
+  await first.ingest('moves', moves.slice(0, 1), { mode: IngestMode.Append })
+  await first.close()
+
+  const target = await db.connect()
+  const query = 'SELECT * FROM moves ORDER BY id'
+  const replay = () => transfer(input, query, target, 'moves', { mode: IngestMode.CreateAppend })
+  await target.setAutoCommit(false)
+  assert.deepEqual(await replay(), { rowsRead: 4n, rowsAffected: 3n, batchCount: 2 })
+  await target.rollback()
+  assert.deepEqual((await target.query(query)).toArray(), moves.slice(0, 1).toArray())
+  assert.equal(await target.ingest('moves', moves, { mode: IngestMode.Append }), 3n)
+  await target.commit()
+  assert.deepEqual(await replay(), { rowsRead: 4n, rowsAffected: 0n, batchCount: 2 })
+  assert.deepEqual((await target.query(query)).toArray(), moves.toArray())
+})
+
+test('dynamic columns keep their positions through inference and streaming', async (t) => {
+  const c = await setup(t, { batchSize: 1, inferenceRows: 3 })
+  const data = await c.query(`SELECT NULL AS "note", 1 AS "7", NULL AS "0"
+    UNION ALL SELECT '清', 2, NULL
+    UNION ALL SELECT '', 3, 9007199254740993
+    UNION ALL SELECT NULL, 4, -9223372036854775808`)
+  assert.deepEqual(data.schema.fields.map((f) => f.name), ['note', '7', '0'])
+  assert.deepEqual(data.toArray(), [
+    { note: null, 7: 1n, 0: null },
+    { note: '清', 7: 2n, 0: null },
+    { note: '', 7: 3n, 0: 9007199254740993n },
+    { note: null, 7: 4n, 0: -(1n << 63n) },
+  ])
+})
+
+test('prepared reads follow reordered and added columns on the first query after replacement', async (t) => {
+  const c = await setup(t, { batchSize: 1 })
+  await c.ingest('moves', tableFromArrays({ origin: ['west'], destination: ['east'] }))
+  const sql = 'SELECT * FROM moves'
+  const read = await c.prepare(sql)
+  const describe = await c.prepare(sql)
+  const replacement = tableFromArrays({
+    destination: ['東京', ''],
+    origin: ['Berlin', null],
+    id: [9007199254740992n, 9007199254740993n],
+  })
+  await c.ingest('moves', replacement, { mode: IngestMode.Replace })
+  const result = await read.query()
+  assert.deepEqual(result.schema, replacement.schema)
+  assert.deepEqual(result.toArray(), replacement.toArray())
+  assert.deepEqual(await describe.schema(), replacement.schema)
+  await c.ingest('moves', replacement.select(['id', 'origin']).slice(0, 0), { mode: IngestMode.Replace })
+  assert.deepEqual((await read.query()).schema, replacement.select(['id', 'origin']).schema)
+})
+
+test('a column reorder between parameter batches stops a copy before mixing rows', async (t) => {
+  const { transfer } = await import('adbc-typescript')
+  const dir = await mkdtemp(join(tmpdir(), 'db-rebind-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const db = await openDatabase(sqlite({ filename: join(dir, 'stations.db'), batchSize: 1 }))
+  t.after(() => db.close())
+  const input = await db.connect()
+  const writer = await db.connect()
+  const output = await setup(t)
+  await writer.ingest('moves', tableFromArrays({ origin: ['west'], destination: ['east'] }))
+  const ids = tableFromArrays({ id: [9007199254740992n, 9007199254740993n] })
+  async function* pages() {
+    yield ids.slice(0, 1).batches[0]
+    await writer.ingest('moves', tableFromArrays({ destination: ['north'], origin: ['south'] }), {
+      mode: IngestMode.Replace,
+    })
+    yield ids.slice(1).batches[0]
+  }
+  const query = 'SELECT *, ? AS id FROM moves'
+  await assert.rejects(
+    transfer(input, query, output, 'copy', { parameters: { schema: ids.schema, batches: pages() } }),
+    { code: StatusCode.InvalidData },
+  )
+  await assert.rejects(output.getTableSchema('copy'), { code: StatusCode.NotFound })
+  assert.deepEqual((await input.query('SELECT * FROM moves')).toArray(), [
+    { destination: 'north', origin: 'south' },
+  ])
+})
+
+test('an empty parameter result still validates the current layout before a transfer commits', async (t) => {
+  const { transfer } = await import('adbc-typescript')
+  const dir = await mkdtemp(join(tmpdir(), 'db-layout-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const db = await openDatabase(sqlite({ filename: join(dir, 'catalog.db'), batchSize: 1 }))
+  t.after(() => db.close())
+  const input = await db.connect()
+  const writer = await db.connect()
+  const target = await setup(t)
+  await writer.ingest('moves', tableFromArrays({ origin: ['west'] }))
+  const ids = tableFromArrays({ flag: [1n, 0n] })
+  const empty = await input.prepare('SELECT * FROM moves WHERE ?')
+  const describe = await input.prepare('SELECT * FROM moves')
+  const replacement = tableFromArrays({ destination: ['east'], origin: ['west'] })
+  async function* pages() {
+    yield ids.slice(0, 1).batches[0]
+    await writer.ingest('moves', replacement, { mode: IngestMode.Replace })
+    yield ids.slice(1).batches[0]
+  }
+  const parameters = { schema: ids.schema, batches: pages() }
+  await assert.rejects(transfer(input, 'SELECT * FROM moves WHERE ?', target, 'copy', { parameters }), {
+    code: StatusCode.InvalidData,
+  })
+  await assert.rejects(target.getTableSchema('copy'), { code: StatusCode.NotFound })
+  assert.deepEqual((await empty.query({ parameters: ids.slice(0, 0) })).schema, replacement.schema)
+  assert.deepEqual(await describe.schema(), replacement.schema)
+})

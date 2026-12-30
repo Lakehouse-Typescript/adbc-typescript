@@ -75,9 +75,123 @@ async function atomic<T>(db: DatabaseSync, work: () => Promise<T>): Promise<T> {
 
 function batchOf(rows: SqlRow[], schema: Schema) {
   const columns = Object.fromEntries(
-    schema.fields.map(({ name, type }) => [name, rows.map((row) => cell(row[name], type, name))]),
+    schema.fields.map(({ name, type }, index) => [
+      name,
+      rows.map((row) => cell(row[index], type, name)),
+    ]),
   )
   return recordBatchFromArrays(columns, schema)
+}
+
+type SqlColumns = ReturnType<StatementSync['columns']>
+
+function resultColumns(stmt: StatementSync, previous?: SqlColumns) {
+  const columns = stmt.columns()
+  if (!columns.length) {
+    invalid('Use execute for statements without result columns')
+  }
+  if (previous) {
+    const changed =
+      columns.length !== previous.length ||
+      columns.some((c, i) => c.name !== previous[i]!.name || c.type !== previous[i]!.type)
+    if (changed) {
+      throw new AdbcError(StatusCode.InvalidData, 'SQLite result columns changed between parameter sets')
+    }
+    return previous
+  }
+  if (new Set(columns.map((c) => c.name)).size !== columns.length) {
+    invalid('Use distinct aliases for query columns')
+  }
+  return columns
+}
+
+async function queryResult(
+  prepare: (refresh?: boolean) => StatementSync,
+  { parameters, signal }: Execution,
+  size: number,
+  lookahead: number,
+) {
+  const stmt = prepare()
+  resultColumns(stmt)
+  let observed: SqlColumns | undefined
+  async function* chunks() {
+    let rows: SqlRow[] = []
+    try {
+      for await (const bound of boundRows(parameters, signal)) {
+        let first = true
+        for (const row of stmt.iterate(...bound)) {
+          // SQLite can recompile a prepared SELECT on its first step after a table replacement.
+          if (first) {
+            observed = resultColumns(stmt, observed)
+            first = false
+          }
+          // The Node types still describe objects after setReturnArrays(true).
+          rows.push(row as unknown as SqlRow)
+          if (rows.length === size) {
+            yield rows
+            rows = []
+            checkAbort(signal)
+          }
+        }
+        if (first) {
+          // Stepping to SQLITE_DONE can recompile the statement even when no row matched.
+          observed = resultColumns(stmt, observed)
+        }
+      }
+      if (rows.length) {
+        yield rows
+      }
+    } catch (cause) {
+      status(cause)
+    }
+  }
+  const iterator = chunks()
+  try {
+    let next = await iterator.next()
+    // Empty parameter streams never step the cached statement.
+    const columns = observed ?? resultColumns(prepare(true))
+    const buffered: SqlRow[][] = []
+    const unknown = new Set<number>()
+    for (const [i, field] of layout(columns).fields.entries()) {
+      if (field.type === 'null') {
+        unknown.add(i)
+      }
+    }
+    let sampled = 0
+    while (!next.done) {
+      buffered.push(next.value)
+      sampled += next.value.length
+      for (const i of unknown) {
+        if (next.value.some((row) => row[i] != null)) {
+          unknown.delete(i)
+        }
+      }
+      if (!unknown.size || sampled >= lookahead) {
+        break
+      }
+      next = await iterator.next()
+    }
+    const schema = layout(columns, buffered.length > 1 ? buffered.flat() : buffered[0])
+    async function* read() {
+      for (const rows of buffered) {
+        yield batchOf(rows, schema)
+      }
+      buffered.length = 0
+      for await (const rows of iterator) {
+        yield batchOf(rows, schema)
+      }
+    }
+    return {
+      schema,
+      batches: read(),
+      close: async () => {
+        await iterator.return(undefined)
+      },
+    }
+  } catch (error) {
+    await iterator.return(undefined)
+    throw error
+  }
 }
 
 function statement(
@@ -93,35 +207,21 @@ function statement(
     ensure()
   }
   let cached: StatementSync | undefined
-  function prepare() {
-    if (cached) return cached
+  function prepare(refresh = false) {
+    if (cached && !refresh) return cached
     try {
+      if (refresh) {
+        // Step a read-only schema query so changes from other connections reach SQLite's schema cache.
+        db.prepare('PRAGMA table_list').get()
+      }
       const stmt = db.prepare(sql)
       if (analyze(sql.slice(stmt.sourceSQL.length)).verb) invalid('Expected exactly one SQL statement')
       stmt.setReadBigInts(true)
+      stmt.setReturnArrays(true)
       cached = stmt
       return stmt
     } catch (cause) {
       return status(cause)
-    }
-  }
-  async function* chunks({ parameters, signal }: Execution) {
-    const stmt = prepare()
-    let rows: SqlRow[] = []
-    try {
-      for await (const bound of boundRows(parameters, signal)) {
-        for (const row of stmt.iterate(...bound)) {
-          rows.push(row)
-          if (rows.length === size) {
-            yield rows
-            rows = []
-            checkAbort(signal)
-          }
-        }
-      }
-      if (rows.length) yield rows
-    } catch (cause) {
-      status(cause)
     }
   }
   return {
@@ -132,46 +232,10 @@ function statement(
       prepare()
       return arrowSchema(Array.from({ length: count }, (_, i) => field(String(i + 1), 'null')))
     },
-    schema: () => layout(prepare().columns()),
+    schema: () => layout(prepare(true).columns()),
     async query(execution) {
       validate(execution.parameters)
-      const columns = prepare().columns()
-      if (!columns.length) invalid('Use execute for statements without result columns')
-      if (new Set(columns.map((c) => c.name)).size !== columns.length)
-        invalid('Use distinct aliases for query columns')
-      const iterator = chunks(execution)
-      try {
-        const buffered: SqlRow[][] = []
-        const unknown = new Set(
-          layout(columns)
-            .fields.filter((f) => f.type === 'null')
-            .map((f) => f.name),
-        )
-        let sampled = 0
-        do {
-          const next = await iterator.next()
-          if (next.done) break
-          buffered.push(next.value)
-          sampled += next.value.length
-          for (const name of unknown) if (next.value.some((row) => row[name] != null)) unknown.delete(name)
-        } while (unknown.size && sampled < lookahead)
-        const schema = layout(columns, buffered.length > 1 ? buffered.flat() : buffered[0])
-        async function* read() {
-          for (const rows of buffered) yield batchOf(rows, schema)
-          buffered.length = 0
-          for await (const rows of iterator) yield batchOf(rows, schema)
-        }
-        return {
-          schema,
-          batches: read(),
-          close: async () => {
-            await iterator.return(undefined)
-          },
-        }
-      } catch (error) {
-        await iterator.return(undefined)
-        throw error
-      }
+      return queryResult(prepare, execution, size, lookahead)
     },
     async execute({ parameters, signal }) {
       validate(parameters)
@@ -256,13 +320,15 @@ function ingest(db: DatabaseSync, request: IngestRequest, data: BatchSource) {
     let count = 0n
     const values: SQLInputValue[] = []
     for await (const batch of data.batches) {
+      let written = 0
       for (let i = 0; i < batch.numRows; i++) {
         for (let j = 0; j < fields.length; j++)
           values[j] = parameter(batch.columns[j]!.get(i), fields[j]!.type)
-        insert.run(...values)
+        // A single-row insert can affect zero rows under ON CONFLICT IGNORE.
+        written += Number(insert.run(...values).changes)
       }
       checkAbort(signal)
-      count += BigInt(batch.numRows)
+      count += BigInt(written)
     }
     return count
   })
