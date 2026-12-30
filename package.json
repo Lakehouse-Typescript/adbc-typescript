@@ -52,7 +52,10 @@
     "prepack": "npm run build",
     "demo": "npm run build && node examples/demo.mjs",
     "benchmark": "npm run build && node scripts/benchmark.mjs",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "lint": "node scripts/lint.mjs",
+    "lint:folders": "node scripts/lint.mjs --folders",
+    "lint:code": "oxlint . --disable-nested-config --format unix"
   },
   "peerDependencies": {
     "@apache-arrow/adbc-driver-manager": ">=0.24.0",
@@ -77,6 +80,7 @@
     "apache-arrow": ">=18",
     "arrow-flight": ">=0.5.1",
     "arrow-typescript": ">=0.2.0",
+    "oxlint": ">=1.95.0",
     "typescript": ">=5.8"
   }
 }
