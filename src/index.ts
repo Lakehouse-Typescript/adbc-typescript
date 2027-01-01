@@ -22,7 +22,7 @@ import {
 } from './driver.js'
 
 export * from './driver.js'
-export { AdbcError, StatusCode } from './errors.js'
+export { AdbcError, StatusCode, type ErrorDetails } from './errors.js'
 export { BatchReader } from './batches.js'
 export type { QueryReport, ReportOptions } from './report.js'
 
@@ -443,14 +443,23 @@ export class Statement implements AsyncDisposable {
   }
 }
 
+export type TransferOptions = QueryOptions & IngestOptions
+
+export interface TransferResult {
+  rowsRead: bigint
+  /** The destination driver reports -1n when the affected count is unknown. */
+  rowsAffected: bigint
+  batchCount: number
+}
+
 /** Forward one cursor between sessions with pull-based backpressure. */
 export async function transfer(
   from: Connection,
   query: Query,
   to: Connection,
   tableName: string,
-  options: QueryOptions & IngestOptions = {},
-): Promise<{ rowsRead: bigint; rowsAffected: bigint; batchCount: number }> {
+  options: TransferOptions = {},
+): Promise<TransferResult> {
   if (from === to) invalid('Transfer requires two independent sessions')
   const { parameters, ...ingest } = options
   const reader = await from.queryStream(query, {

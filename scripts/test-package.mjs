@@ -64,7 +64,7 @@ import assert from 'node:assert/strict'
 import { FlightServer, FlightSqlService, FlightInfo, FlightEndpoint,
   flightSchemaToIpc, ticket, encodeFlightBatches } from 'arrow-flight'
 import { tableFromArrays, type Table } from 'arrow-typescript'
-import { openDatabase, transfer, type AdbcDriver } from 'adbc-typescript'
+import { openDatabase, transfer, type AdbcDriver, type TransferOptions, type TransferResult } from 'adbc-typescript'
 import { sqlite } from 'adbc-typescript/sqlite'
 import { flightSql } from 'adbc-typescript/flightsql'
 import { duckdb, native, postgresql } from 'adbc-typescript/native'
@@ -85,7 +85,8 @@ const target = await openDatabase(sqlite())
 try {
   const from = await source.connect()
   const to = await target.connect()
-  const result = await transfer(from,'SELECT id, city FROM orders',to,'orders')
+  const options: TransferOptions = { signal: new AbortController().signal }
+  const result: TransferResult = await transfer(from,'SELECT id, city FROM orders',to,'orders',options)
   assert.deepEqual(result,{ rowsRead:2n, rowsAffected:2n, batchCount:1 })
   const orders: Table = await to.query('SELECT id, city FROM orders ORDER BY id')
   assert.deepEqual(orders.toArray(),data.toArray())
