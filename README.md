@@ -2,7 +2,7 @@
 
 Move data between databases as [Arrow](https://github.com/Lakehouse-Typescript/arrow-typescript) record batches. Query SQLite, a Flight SQL service or a native [ADBC](https://arrow.apache.org/adbc/) driver through the same TypeScript API. Keep 64-bit identifiers exact and check the destination before you commit.
 
-Node.js 22.18+ for core · Node.js 24.16+ for embedded SQLite · ESM · [Quick start](#run-a-transfer) · [Install from source](#install-from-source) · [Next step](#check-the-copy-by-key) · [Driver support](https://github.com/Lakehouse-Typescript/adbc-typescript/blob/main/FEATURES.md) · [Transfer example](examples/demo.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
+Node.js 22.18+ for core · Node.js 24.16+ for embedded SQLite · ESM · [Quick start](#run-a-transfer) · [Install from source](#install-from-source) · [Check the copy by key](#check-the-copy-by-key) · [Driver support](https://github.com/Lakehouse-Typescript/adbc-typescript/blob/main/FEATURES.md) · [Transfer example](examples/demo.mjs) · [Ecosystem](https://github.com/Lakehouse-Typescript/lakehouse-ecosystem-docs) · [Apache 2.0](LICENSE)
 
 ## Run a transfer
 
@@ -98,7 +98,7 @@ Keep the source and destination queries in the same order. The [Lakediff databas
 
 ## Install from source
 
-From the repository root, install this checkout in a temporary project. The last command imports `openDatabase` from the archive and prints its name.
+Run these commands from the repository root to test the package in a temporary project. The final command prints `openDatabase`, confirming that the installed package exports it.
 
 ```sh
 npm install

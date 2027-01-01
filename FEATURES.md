@@ -1,5 +1,9 @@
 # Driver guide
 
+[Project overview](README.md) · [Quick start](README.md#run-a-transfer)
+
+[Driver capabilities](#driver-capabilities) · [Moving data](#moving-data) · [Session lifetime](#session-lifetime) · [Repeatable reports](#repeatable-reports) · [Embedded SQLite](#embedded-sqlite) · [Flight SQL](#flight-sql) · [Native drivers](#native-drivers) · [Verification](#verification)
+
 The core exposes an [ADBC](https://arrow.apache.org/adbc/)-style database, connection, statement and reader. The SQLite and Flight SQL adapters implement this interface directly. The native adapter uses the [Apache Arrow ADBC driver manager](https://arrow.apache.org/adbc/current/javascript/quickstart.html).
 
 ## Driver capabilities
