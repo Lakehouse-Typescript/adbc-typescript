@@ -15,7 +15,7 @@ The core exposes an [ADBC](https://arrow.apache.org/adbc/)-style database, conne
 | Metadata | Info, objects, table types and schema | Table types | Info, objects, table types and schema |
 | Partition delivery | Query stream | `partitions` and `readPartition` | Query stream |
 
-The selected server or native driver determines which operations it implements. The TypeScript driver interface also provides optional hooks for statistics. A missing hook returns `AdbcError` with `StatusCode.NotImplemented`.
+The selected server or native driver determines which operations it implements. The TypeScript driver interface also provides optional hooks for statistics. For an unconfigured hook, handle `AdbcError` with `StatusCode.NotImplemented`.
 
 ## Moving data
 
@@ -28,7 +28,7 @@ The selected server or native driver determines which operations it implements. 
 | `IngestMode.CreateAppend` | Create the table if needed, then append. |
 | `IngestMode.Replace` | Recreate the table with the input schema and rows. |
 
-`transfer(from, query, to, name, options)` sends `parameters` to the source and the ingest options to the destination. Both operations share the optional abort signal. The result reports `rowsRead` and `rowsAffected` as bigint and `batchCount` as a number. A row count of `-1n` means unknown. The source reader closes on success, destination failure or cancellation.
+`transfer(from, query, to, name, options)` sends `parameters` to the source and the ingest options to the destination. Both operations share the optional abort signal. The result reports `rowsRead` and `rowsAffected` as bigint and `batchCount` as a number. A row count of `-1n` means unknown. The source reader closes when the transfer ends, including on cancellation or a destination error.
 
 SQLite reports the rows directly changed by each insert. For example, if you replay 100 rows into a table with a unique key and `ON CONFLICT IGNORE` and 23 keys already exist, the transfer returns `rowsRead: 100n` and `rowsAffected: 77n`. A second replay returns `rowsAffected: 0n`.
 
@@ -58,7 +58,7 @@ const reader = await report.queryStream()
 console.log((await reader.readAll()).toArray())
 ```
 
-SQLite describes declared columns by their SQL types, even in an empty result. Expressions such as `count(*)` appear as Arrow `null` during metadata discovery. An ordinary query infers expression types from values, so empty and all-null samples keep the `null` type. A declared report supplies the missing types for empty results and leading nulls, including when the first non-null value arrives in a later batch.
+SQLite describes declared columns by their SQL types, even in an empty result. Expressions such as `count(*)` appear as Arrow `null` during metadata discovery. An ordinary query infers expression types from values, so empty and all-null samples keep the `null` type. A declared report supplies the column types for empty results and leading nulls, including when the first non-null value arrives in a later batch.
 
 ## Embedded SQLite
 
