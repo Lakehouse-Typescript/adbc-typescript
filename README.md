@@ -92,7 +92,7 @@ Call `await server.close()` and then `await db.close()` at shutdown. See [declar
 
 ## Check the copy by key
 
-Keep the source and destination queries in the same order. The [Lakediff database example](https://github.com/Lakehouse-Typescript/lakediff-typescript#compare-a-database-stream) reads one row per batch and reports which keyed values changed. Use it to check individual orders alongside the transfer totals.
+Keep the source and destination queries in the same order. The [LakeFlow comparison guide](https://github.com/Lakehouse-Typescript/lakeflow-typescript/blob/main/docs/diff.md) reads one row per batch and reports which keyed values changed. Use it to check individual orders alongside the transfer totals.
 
 [Parameters, transactions and errors](FEATURES.md#session-lifetime) · [Driver capabilities](FEATURES.md#driver-capabilities) · [Run the checks](FEATURES.md#verification)
 
