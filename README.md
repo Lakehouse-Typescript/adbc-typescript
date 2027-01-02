@@ -1,4 +1,4 @@
-# ADBC TypeScript
+# ADBC TypeScript - Stream SQL results as Apache Arrow record batches
 
 Move data between databases as [Arrow](https://github.com/Lakehouse-Typescript/arrow-typescript) record batches. Query SQLite, a Flight SQL service or a native [ADBC](https://arrow.apache.org/adbc/) driver through the same TypeScript API. Keep 64-bit identifiers exact and check the destination before you commit.
 
